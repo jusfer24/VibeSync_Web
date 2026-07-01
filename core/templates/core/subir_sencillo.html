@@ -67,13 +67,11 @@
             <div class="col-6">
               <label class="premium-label">Género *</label>
               <select class="premium-input form-select" name="genero_cancion" style="background-color:rgba(255,255,255,.04);color:var(--txt-1)">
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="synthwave">Synthwave Andino</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="indie">Indie Rock</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="pop">Pop Latino</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="urbano">Urbano</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="house">House / EDM</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="folk">Folk Andino</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)" value="jazz">Jazz Fusion</option>
+                {% for g in generos %}
+                  <option style="background:var(--bg-surface);color:var(--txt-1)" value="{{ g.idGenero }}">
+                    {{ g.nombreGenero }}
+                  </option>
+                {% endfor %}
               </select>
             </div>
           </div>
@@ -91,10 +89,11 @@
             <div class="col-md-6">
               <label class="premium-label">Discográfica *</label>
               <select class="premium-input form-select" name="discografica" style="background-color:rgba(255,255,255,.04);color:var(--txt-1)">
-                <option style="background:var(--bg-surface);color:var(--txt-1)">Quito Play Music S.A.</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)">Guayas Records S.A.</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)">Andean Sounds Cia.</option>
-                <option style="background:var(--bg-surface);color:var(--txt-1)">Independiente</option>
+                {% for emp in discograficas %}
+                  <option style="background:var(--bg-surface);color:var(--txt-1)" value="{{ emp.RUCEmpresa }}">
+                    {{ emp.RazonSocialEmpresa }}
+                  </option>
+                {% endfor %}
               </select>
             </div>
             <div class="col-md-6">
@@ -217,10 +216,9 @@
     <!-- Submit -->
     <div class="d-flex justify-content-end gap-3">
       <a href="{% url 'artista_dashboard' %}" class="text-decoration-none">
-        <button type="button" style="background:rgba(255,255,255,.05);border:1px solid var(--b2);color:var(--txt-2);border-radius:50px;padding:13px 28px;font-family:var(--font);font-weight:700;cursor:pointer;transition:all .25s" onmouseover="this.style.borderColor='var(--b3)'" onmouseout="this.style.borderColor='var(--b2)'">Cancelar</button>
+        <button type="button" class="btn btn-secondary" style="border-radius:50px;padding:13px 28px;">Cancelar</button>
       </a>
-      <button type="submit" class="btn-upload-master" style="font-size:1rem;padding:14px 40px"
-              onclick="event.preventDefault();publishSingle()">
+      <button type="submit" class="btn-upload-master" style="font-size:1rem;padding:14px 40px" onclick="mostrarCarga(this)">
         🚀 Publicar Sencillo Oficialmente
       </button>
     </div>
@@ -237,68 +235,69 @@
 </style>
 
 <script>
-function updatePreview(val) {
-  const el = document.getElementById('preview-title');
-  if(el) el.textContent = val || 'Tu sencillo';
-}
+  function updatePreview(val) {
+    const el = document.getElementById('preview-title');
+    if(el) el.textContent = val || 'Tu sencillo';
+  }
 
-function previewSingleCover(input) {
-  if(!input.files[0]) return;
-  const reader = new FileReader();
-  reader.onload = e => {
-    const zone = document.getElementById('single-cover-zone');
-    zone.style.backgroundImage = `url(${e.target.result})`;
-    zone.style.backgroundSize = 'cover';
-    zone.style.backgroundPosition = 'center';
-    document.getElementById('cover-ph').style.opacity = '0';
-    const prev = document.getElementById('preview-cover');
-    if(prev) { prev.style.backgroundImage=`url(${e.target.result})`;prev.style.backgroundSize='cover';prev.style.backgroundPosition='center';prev.textContent=''; }
-    vibeToast('Portada cargada 🎨','success',2000);
-  };
-  reader.readAsDataURL(input.files[0]);
-}
+  function previewSingleCover(input) {
+    if(!input.files[0]) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      const zone = document.getElementById('single-cover-zone');
+      zone.style.backgroundImage = `url(${e.target.result})`;
+      zone.style.backgroundSize = 'cover';
+      zone.style.backgroundPosition = 'center';
+      document.getElementById('cover-ph').style.opacity = '0';
+      const prev = document.getElementById('preview-cover');
+      if(prev) { prev.style.backgroundImage=`url(${e.target.result})`;prev.style.backgroundSize='cover';prev.style.backgroundPosition='center';prev.textContent=''; }
+      vibeToast('Portada cargada 🎨','success',2000);
+    };
+    reader.readAsDataURL(input.files[0]);
+  }
 
-function handleAudioSelect(input) {
-  if(!input.files[0]) return;
-  showAudioSelected(input.files[0]);
-}
+  function handleAudioSelect(input) {
+    if(!input.files[0]) return;
+    showAudioSelected(input.files[0]);
+  }
 
-function handleAudioDrop(e) {
-  const file = e.dataTransfer.files[0];
-  if(!file) return;
-  if(!file.type.startsWith('audio/')) { vibeToast('Solo se aceptan archivos de audio','error'); return; }
-  document.getElementById('audio_file').files = e.dataTransfer.files;
-  showAudioSelected(file);
-}
+  function handleAudioDrop(e) {
+    const file = e.dataTransfer.files[0];
+    if(!file) return;
+    if(!file.type.startsWith('audio/')) { vibeToast('Solo se aceptan archivos de audio','error'); return; }
+    document.getElementById('audio_file').files = e.dataTransfer.files;
+    showAudioSelected(file);
+  }
 
-function showAudioSelected(file) {
-  document.getElementById('audio-placeholder').style.display = 'none';
-  document.getElementById('audio-selected').style.display = 'block';
-  document.getElementById('audio-filename').textContent = file.name;
-  const mb = (file.size/1024/1024).toFixed(2);
-  document.getElementById('audio-filesize').textContent = `${mb} MB · ${file.type.replace('audio/','').toUpperCase()}`;
-  vibeToast('Audio listo para subir 🎵','success',2000);
-}
+  function showAudioSelected(file) {
+    document.getElementById('audio-placeholder').style.display = 'none';
+    document.getElementById('audio-selected').style.display = 'block';
+    document.getElementById('audio-filename').textContent = file.name;
+    const mb = (file.size/1024/1024).toFixed(2);
+    document.getElementById('audio-filesize').textContent = `${mb} MB · ${file.type.replace('audio/','').toUpperCase()}`;
+    vibeToast('Audio listo para subir 🎵','success',2000);
+  }
 
-function publishSingle() {
-  const btn = document.querySelector('button[type="submit"]');
-  btn.textContent = '⌛ Publicando...';
-  btn.disabled = true;
-  btn.style.opacity = '.7';
-  // Simulate upload progress
-  let prog = 0;
-  const interval = setInterval(() => {
-    prog += Math.random() * 18;
-    if(prog >= 100) {
-      clearInterval(interval);
-      btn.textContent = '✅ Publicado exitosamente';
-      btn.style.background = 'linear-gradient(135deg,var(--green),#059669)';
-      vibeToast('¡Sencillo publicado! Ya está disponible en VibeSync 🚀','success',4000);
-      setTimeout(() => { window.location.href = "{% url 'artista_dashboard' %}"; }, 2000);
-    } else {
-      btn.textContent = `⌛ Subiendo ${Math.floor(prog)}%`;
-    }
-  }, 200);
-}
+  function publishSingle() {
+    const btn = document.querySelector('button[type="submit"]');
+    // Cambiamos el texto para que el usuario sepa que está cargando
+    btn.textContent = '⌛ Procesando en el servidor...';
+    btn.style.opacity = '.7';
+    
+    // Enviamos el formulario de VERDAD hacia Django
+    document.getElementById('single-form').submit();
+    
+    // Desactivamos el botón para evitar que el usuario haga doble clic y suba la canción dos veces
+    setTimeout(() => { btn.disabled = true; }, 50); 
+  }
+
+  function mostrarCarga(btn) {
+      // Solo cambia el texto, permite que el formulario haga el POST natural con los archivos
+      setTimeout(() => { 
+          btn.textContent = '⌛ Guardando binarios en BD...'; 
+          btn.style.opacity = '0.7'; 
+          btn.style.pointerEvents = 'none';
+      }, 50);
+  }
 </script>
 {% endblock %}

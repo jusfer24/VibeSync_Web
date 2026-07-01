@@ -1,7 +1,285 @@
 from django.shortcuts import render, redirect
 from django.http import HttpResponseNotFound, HttpResponseServerError
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.hashers import check_password
 from django.db import connection, OperationalError
+from django.db.models import Sum, Count
+from django.contrib import messages
+from django.db import transaction, IntegrityError
+from .forms import PersonaForm, UsuarioForm
+from .models import Album, Cancion, Genero, Empresa, Concierto, Pais, Persona, Usuario, Artista, Encargado, Reproduccion
+import uuid
 import logging
+
+# ─────────────────────────────────────────────
+# SISTEMA DE REGISTRO DE USUARIOS
+# ─────────────────────────────────────────────
+def registro_general_view(request):
+    if request.method == 'POST':
+        # 1. Capturamos los datos base de Identidad.Persona
+        nombre = request.POST.get('nombre')[:50]
+        apellido = request.POST.get('apellido')[:50]
+        sexo = request.POST.get('sexo')
+        fecha_nac = request.POST.get('fecha_nac')
+        correo = request.POST.get('correo')[:75]
+        password_raw = request.POST.get('password')
+        
+        # El rol seleccionado en las tarjetas visuales (USUARIO, ARTISTA, ENCARGADO)
+        rol = request.POST.get('tipo_rol') 
+
+        try:
+            with transaction.atomic():
+                # 2. Creamos el Supertipo (Persona)
+                nueva_persona = Persona(
+                    nombrePersona=nombre,
+                    apellidoPersona=apellido,
+                    sexoPersona=sexo,
+                    anioNacimientoPersona=fecha_nac,
+                    correoPersona=correo,
+                    tipoPersona=rol,
+                    contrasenaPersona=make_password(password_raw) # 🔐 Seguridad real
+                )
+                nueva_persona.save() # Se genera el idPersona
+
+                # 3. Creamos el Subtipo según la elección
+                if rol == 'USUARIO':
+                    Usuario.objects.create(
+                        persona=nueva_persona, # Llave OneToOne
+                        usernameUsuario=request.POST.get('username')[:75],
+                        ciudadUsuario=request.POST.get('ciudad')[:50],
+                        paisOrigen_id=request.POST.get('pais_origen'),
+                        paisResidencia_id=request.POST.get('pais_residencia'),
+                        genero_id=request.POST.get('genero_fav'),
+                        estadoSuscripcion='Activo', # Valor por defecto inicial
+                        metodoPago=None,
+                        suscripcion_id=1 # Asumiendo 1 = Freemium
+                    )
+                
+                elif rol == 'ARTISTA':
+                    Artista.objects.create(
+                        persona=nueva_persona,
+                        usernameArtista=request.POST.get('username')[:75],
+                        apodoArtista=request.POST.get('apodo')[:20],
+                        tipoArtista=request.POST.get('tipo_artista')[:25],
+                        paisOrigen_id=request.POST.get('pais_origen'),
+                        paisResidencia_id=request.POST.get('pais_residencia'),
+                        genero_id=request.POST.get('genero_fav'),
+                        discografica_id=request.POST.get('discografica')
+                    )
+
+                elif rol == 'ENCARGADO':
+                    Encargado.objects.create(
+                        persona=nueva_persona,
+                        telfEncargado=request.POST.get('telefono')[:10],
+                        paisSucursal_id=request.POST.get('pais_sucursal'),
+                        pais_id=request.POST.get('pais_sucursal'), # Llave referencial general
+                        empresa_id=request.POST.get('empresa')
+                    )
+
+            messages.success(request, '¡Cuenta creada con éxito! Por favor inicia sesión.')
+            return redirect('login')
+
+        except Exception as e:
+            messages.error(request, f"Error al registrar cuenta: {e}")
+            print(f"Error Registro: {e}")
+
+    # Petición GET: Mandamos los catálogos
+    context = {
+        'paises': Pais.objects.all(),
+        'generos': Genero.objects.all(),
+        'empresas': Empresa.objects.all(),
+        # 'emociones': Emocion.objects.all(), # (Descomenta si ya agregaste Emocion)
+    }
+    return render(request, 'core/login.html', context)
+
+# ─────────────────────────────────────────────
+# CREACIÓN DE CUENTAS (CRUD - CREATE)
+# ─────────────────────────────────────────────
+def registro_oyente_view(request):
+    if request.method == 'POST':
+        # Instanciamos ambos formularios con los datos que envió el usuario
+        form_persona = PersonaForm(request.POST)
+        form_usuario = UsuarioForm(request.POST)
+
+        if form_persona.is_valid() and form_usuario.is_valid():
+            try:
+                # Abrimos el bloque transaccional atómico
+                with transaction.atomic():
+                    # 1. Guardamos la Persona primero para que SQL Server genere el idPersona
+                    persona = form_persona.save(commit=False)
+                    persona.tipoPersona = 'USUARIO'
+                    
+                    # NUEVO: Encriptamos la contraseña antes de mandarla a SQL Server
+                    raw_password = form_persona.cleaned_data['contrasenaPersona']
+                    persona.contrasenaPersona = make_password(raw_password)
+                    
+                    persona.save()
+
+                messages.success(request, '¡Cuenta de Oyente creada con éxito!')
+                return redirect('login') # Redirigimos al login tras el éxito
+
+            except IntegrityError as e:
+                # Si algo falla a nivel de base de datos (ej. un constraint no cumplido),
+                # la transacción se revierte completa.
+                messages.error(request, 'Error en la base de datos al crear la cuenta.')
+                print(f"Error de Integridad: {e}")
+        else:
+            messages.error(request, 'Por favor, corrige los errores del formulario.')
+    else:
+        # Petición GET: Mostramos los formularios vacíos
+        form_persona = PersonaForm(initial={'tipoPersona': 'USUARIO'})
+        form_usuario = UsuarioForm()
+
+    context = {
+        'form_persona': form_persona,
+        'form_usuario': form_usuario,
+        'accion': 'Registrar',
+    }
+    # Reutilizamos tu template existente
+    return render(request, 'core/usuario_form.html', context)
+
+
+# ─────────────────────────────────────────────
+# CRUD ARTISTA: SUBIR SENCILLO
+# ─────────────────────────────────────────────
+def crear_album_view(request): 
+    
+    if request.session.get('rol') != 'ARTISTA':
+        messages.error(request, 'Acceso denegado. Área exclusiva para Artistas.')
+        return redirect('login')
+    
+    if request.method == 'POST':
+        # 1. Datos del Álbum
+        nombre_album = request.POST.get('titulo_album')[:50]
+        desc_album = request.POST.get('descripcion_album')[:500]
+        genero_val = request.POST.get('genero_album')
+        discografica_val = request.POST.get('discografica')
+        
+        # Procesar Portada Binaria (Aplica tanto al álbum como a las canciones)
+        cover_file = request.FILES.get('album_cover')
+        cover_binary = cover_file.read() if cover_file else None
+
+        # 2. Datos de las Pistas (Arreglos dinámicos del Step 2)
+        track_titles = request.POST.getlist('track_titles[]')
+        track_isrcs = request.POST.getlist('track_isrc[]')
+        track_files = request.FILES.getlist('track_files[]')
+
+        # 3. Lógica de Negocio (Duración en formato INT)
+        # Por ahora asignamos 180 seg (3 min) a cada pista para satisfacer a SQL Server.
+        duracion_por_pista = 180 
+        duracion_total_album = len(track_titles) * duracion_por_pista
+
+        try:
+            with transaction.atomic():
+                # A. Guardar el Álbum contenedor en la BD
+                nuevo_album = Album(
+                    nombreAlbum=nombre_album,
+                    duracionAlbum=duracion_total_album, # Total int
+                    descripcionAlbum=desc_album,
+                    portadaAlbum=cover_binary,          # Binario
+                    genero_id=genero_val,
+                    discografica_id=discografica_val
+                )
+                nuevo_album.save()
+
+                # B. Bucle para guardar cada Canción asociada al Álbum
+                for i in range(len(track_titles)):
+                    t_title = track_titles[i][:50]
+                    # Si no escribió ISRC, generamos uno único
+                    t_isrc = track_isrcs[i] if track_isrcs[i] else f"SYS-{uuid.uuid4().hex[:8].upper()}"
+                    
+                    # Convertimos el archivo MP3 a bytes
+                    t_file_binary = track_files[i].read() if i < len(track_files) else None
+
+                    nueva_cancion = Cancion(
+                        ISRC_Cancion=t_isrc,
+                        nombreCancion=t_title,
+                        duracionCancion=duracion_por_pista,
+                        fuenteCancion=t_file_binary,  # Archivo de audio Binario
+                        portadaCancion=cover_binary,  # Hereda la portada del álbum
+                        insignia_id=None,
+                        album_id=nuevo_album.idAlbum,
+                        album_discografica_ruc=discografica_val
+                    )
+                    nueva_cancion.save()
+
+            messages.success(request, f'¡El álbum "{nombre_album}" con {len(track_titles)} pistas se publicó correctamente!')
+            return redirect('artista_dashboard')
+
+        except Exception as e:
+            messages.error(request, f"Error al guardar en la Base de Datos: {e}")
+            print(f"Error: {e}")
+
+    # Si es GET, cargamos los datos del catálogo
+    context = {
+        'es_artista': True,
+        'generos': Genero.objects.all(),
+        'discograficas': Empresa.objects.all(),
+    }
+    return render(request, "core/crear_album.html", context)   
+
+def subir_sencillo_view(request):
+    if request.session.get('rol') != 'ARTISTA':
+        messages.error(request, 'Acceso denegado. Área exclusiva para Artistas.')
+        return redirect('login')
+
+    if request.method == 'POST':
+        titulo = request.POST.get('titulo_cancion')[:50] # Límite de 50 chars según tu BD
+        genero_val = request.POST.get('genero_cancion')
+        discografica_val = request.POST.get('discografica')
+        isrc = request.POST.get('isrc') or f"SYS-{uuid.uuid4().hex[:8].upper()}"
+        letra = request.POST.get('letra')
+        
+        # 1. CAPTURA Y CONVERSIÓN A BINARIO
+        audio_file = request.FILES.get('audio_file')
+        cover_file = request.FILES.get('single_cover')
+        
+        audio_binary = audio_file.read() if audio_file else None
+        cover_binary = cover_file.read() if cover_file else None
+        
+        # Duración simulada en segundos (INT)
+        duracion_segundos = 180 
+
+        try:
+            with transaction.atomic():
+                # Crear Álbum
+                nuevo_album = Album(
+                    nombreAlbum=f"{titulo} (Single)"[:50],
+                    duracionAlbum=duracion_segundos,
+                    descripcionAlbum="Sencillo oficial",
+                    portadaAlbum=cover_binary, # Inserción Binaria
+                    genero_id=genero_val,
+                    discografica_id=discografica_val
+                )
+                nuevo_album.save()
+
+                # Crear Canción
+                nueva_cancion = Cancion(
+                    ISRC_Cancion=isrc,
+                    nombreCancion=titulo,
+                    duracionCancion=duracion_segundos,
+                    letraCancion=letra,
+                    fuenteCancion=audio_binary, # Inserción Binaria del MP3
+                    portadaCancion=cover_binary, # Inserción Binaria
+                    insignia_id=None, # Nullable por defecto
+                    album_id=nuevo_album.idAlbum,
+                    album_discografica_ruc=discografica_val
+                )
+                nueva_cancion.save()
+
+            messages.success(request, 'Sencillo publicado (Audio y Portada guardados en BD).')
+            return redirect('artista_dashboard')
+        except Exception as e:
+            messages.error(request, f"Error BD: {e}")
+            print(e)
+
+    context = {
+        'es_artista': True,
+        'generos': Genero.objects.all(),
+        'discograficas': Empresa.objects.all(),
+    }
+    return render(request, "core/subir_sencillo.html", context)
+
 
 logger = logging.getLogger(__name__)
 
@@ -20,55 +298,137 @@ def _fetch(sql, params=()):
         return []
 
 def _get_artistas_locales(pais_id=1, limit=8):
-    return _fetch(
-        """SELECT TOP(%(lim)s)
-               a.apodoArtista, a.tipoArtista,
-               p.nombrePersona + \' \' + p.apellidoPersona AS nombreCompleto
-           FROM Identidad.Artista a
-           INNER JOIN Identidad.Persona p ON a.idPersona = p.idPersona
-           WHERE a.paisResidencia = %(pais)s""",
-        {"lim": limit, "pais": pais_id}
-    )
+    sql = """
+            SELECT TOP (%s)
+                a.apodoArtista, a.tipoArtista,
+                p.nombrePersona + ' ' + p.apellidoPersona AS nombreCompleto
+            FROM Identidad.Artista a
+            INNER JOIN Identidad.Persona p ON a.idPersona = p.idPersona
+            WHERE a.paisResidencia = %s
+        """
+        
+        # Pasamos los parámetros en una lista, respetando el orden
+    params = [limit, pais_id]
+        
+        # Esto llamará a _fetch con la sintaxis correcta que el driver sí sabe interpretar
+    return _fetch(sql, params)
 
 def _get_tendencias(limit=6):
-    return _fetch(
-        """SELECT TOP(%(lim)s)
-               c.nombreCancion AS nombre,
-               COUNT(r.idReproduccion) AS total_plays
-           FROM Musica.Cancion c
-           LEFT JOIN Actividad.Reproduccion r ON r.Cancion_ISRC_Cancion = c.ISRC_Cancion
-           GROUP BY c.nombreCancion, c.ISRC_Cancion
-           ORDER BY total_plays DESC""",
-        {"lim": limit}
-    )
+    # Django hace el LEFT JOIN, el GROUP BY y el ORDER BY automáticamente por debajo
+    tendencias = Cancion.objects.annotate(
+        total_plays=Count('reproduccion') # Relación inversa generada por el ForeignKey
+    ).order_by('-total_plays')[:limit]
+    
+    # Retornamos la lista de diccionarios para que el HTML la lea sin problemas
+    return [{'nombre': c.nombreCancion, 'total_plays': c.total_plays} for c in tendencias]
 
 # ─────────────────────────────────────────────
-# AUTENTICACIÓN
+# SISTEMA DE SESIONES: LOGIN REAL
 # ─────────────────────────────────────────────
 def login_view(request):
-    if request.method == "POST":
-        user = request.POST.get("usuario", "").lower()
-        if "admin" in user:
-            return redirect("admin_dashboard")
-        elif "artista" in user or "banda" in user:
-            return redirect("artista_dashboard")
-        else:
-            return redirect("oyente_dashboard")
-    return render(request, "core/login.html")
+    # Si el usuario ya tiene sesión, lo enviamos directo a su dashboard
+    if 'usuario_id' in request.session:
+        rol = request.session.get('rol')
+        if rol == 'ARTISTA': return redirect('artista_dashboard')
+        elif rol == 'ENCARGADO': return redirect('admin_eventos')
+        else: return redirect('oyente_dashboard')
+
+    if request.method == 'POST':
+        correo = request.POST.get('correo')
+        password = request.POST.get('password')
+
+        try:
+            # 1. Buscamos a la persona en la BD por su correo
+            persona = Persona.objects.get(correoPersona=correo)
+            
+            # 2. Comparamos la contraseña desencriptando el Hash
+            if check_password(password, persona.contrasenaPersona):
+                
+                # 3. ¡ÉXITO! Inyectamos las credenciales en la cookie de sesión
+                request.session['usuario_id'] = persona.idPersona
+                request.session['rol'] = persona.tipoPersona
+                request.session['nombre'] = persona.nombrePersona
+                
+                # 4. Enrutamiento inteligente por Rol
+                messages.success(request, f'¡Bienvenido de vuelta, {persona.nombrePersona}!')
+                if persona.tipoPersona == 'ARTISTA':
+                    return redirect('artista_dashboard')
+                elif persona.tipoPersona == 'ENCARGADO':
+                    return redirect('admin_eventos')
+                else:
+                    return redirect('oyente_dashboard')
+            else:
+                messages.error(request, 'Credenciales incorrectas. Intenta de nuevo.')
+                
+        except Persona.DoesNotExist:
+            messages.error(request, 'No existe una cuenta asociada a este correo.')
+
+    context = {
+        'paises': Pais.objects.all(),
+        'generos': Genero.objects.all(),
+        'empresas': Empresa.objects.all(),
+    }
+    return render(request, 'core/login.html', context)
+
+# Vista para cerrar sesión
+def logout_view(request):
+    request.session.flush() # Destruye todas las variables de sesión y la cookie
+    messages.info(request, 'Has cerrado sesión correctamente.')
+    return redirect('login')
 
 # ─────────────────────────────────────────────
 # OYENTE
 # ─────────────────────────────────────────────
 def oyente_dashboard_view(request):
-    artistas = _get_artistas_locales()
-    tendencias = _get_tendencias()
+    if request.session.get('rol') != 'USUARIO':
+        return redirect('login')
+
+    usuario_id = request.session.get('usuario_id')
+    # Paso 4: Usar 'nombre' de la sesión real
+    nombre_usuario = request.session.get('nombre', 'Oyente')
+
+    # Paso 1: Consultar país real del usuario
+    try:
+        usuario = Usuario.objects.select_related('paisResidencia').get(pk=usuario_id)
+        pais_usuario = usuario.paisResidencia.nombrePais
+    except Usuario.DoesNotExist:
+        pais_usuario = "No definido"
+
+    # Paso 2: Calcular estadísticas reales de reproducción
+    sql_stats = """
+        SELECT 
+            COUNT(r.idReproduccion) AS canciones,
+            ISNULL(SUM(c.duracionCancion), 0) / 3600.0 AS horas
+        FROM Actividad.Reproduccion r
+        INNER JOIN Musica.Cancion c ON r.Cancion_ISRC_Cancion = c.ISRC_Cancion
+        WHERE r.Usuario_idPersona = %s
+    """
+    # Se mantiene la lista con el parámetro
+    stats_data = _fetch(sql_stats, [usuario_id])
+    stats = {
+        "horas": round(stats_data[0]['horas'], 1) if stats_data else 0,
+        "canciones": stats_data[0]['canciones'] if stats_data else 0,
+        "racha": 0 
+    }
+
+    # Paso 3: Historial real de las últimas reproducciones
+    sql_hist = """
+        SELECT TOP (5) c.nombreCancion as titulo, a.nombreAlbum as artista_o_album
+        FROM Actividad.Reproduccion r
+        INNER JOIN Musica.Cancion c ON r.Cancion_ISRC_Cancion = c.ISRC_Cancion
+        LEFT JOIN Musica.Album a ON c.Album_idAlbum = a.idAlbum
+        WHERE r.Usuario_idPersona = %s
+        ORDER BY r.idReproduccion DESC
+    """
+    historial = _fetch(sql_hist, [usuario_id])
+
     context = {
-        "nombre_usuario": request.session.get("username", "Oyente"),
-        "pais_usuario": "Ecuador",
-        "artistas_locales": artistas,
-        "tendencias": [{"nombre": t["nombre"]} for t in tendencias],
-        "historial": [],
-        "stats": {"horas": "4.2", "canciones": "28", "racha": "7"},
+        "nombre_usuario": nombre_usuario,
+        "pais_usuario": pais_usuario,
+        "historial": historial,
+        "stats": stats,
+        "artistas": _get_artistas_locales(),
+        "tendencias": _get_tendencias()
     }
     return render(request, "core/oyente_dashboard.html", context)
 
@@ -248,12 +608,6 @@ def artista_dashboard_view(request):
     }
     return render(request, "core/artista_dashboard.html", context)
 
-def crear_album_view(request):
-    return render(request, "core/crear_album.html", {"es_artista": True})
-
-def subir_sencillo_view(request):
-    return render(request, "core/subir_sencillo.html", {"es_artista": True})
-
 def regalias_view(request):
     context = {
         "es_artista": True,
@@ -275,96 +629,73 @@ def regalias_view(request):
 # ADMINISTRADOR
 # ─────────────────────────────────────────────
 def admin_dashboard_view(request):
-    # Intentar obtener datos reales de la BD
-    usuarios_totales = _fetch("SELECT COUNT(*) AS total FROM Identidad.Persona")
-    usuarios_total_val = usuarios_totales[0]["total"] if usuarios_totales else 1_245_890
+    if request.session.get('rol') != 'ENCARGADO':
+        messages.error(request, 'Acceso denegado. Privilegios de Encargado requeridos.')
+        return redirect('login')
 
-    artistas_db = _fetch(
-        """SELECT TOP(3)
-               p.nombrePersona + \' \' + p.apellidoPersona AS nombre,
-               COUNT(r.idReproduccion) AS reproducciones
-           FROM Identidad.Artista a
-           INNER JOIN Identidad.Persona p ON a.idPersona = p.idPersona
-           LEFT JOIN Musica.ArtistaCancion ac ON ac.Artista_idPersona = a.idPersona
-           LEFT JOIN Actividad.Reproduccion r ON r.Cancion_ISRC_Cancion = ac.Cancion_ISRC_Cancion
-           GROUP BY p.nombrePersona, p.apellidoPersona
-           ORDER BY reproducciones DESC"""
-    )
+    # Paso 1: KPIs reales
+    usuarios_totales = Usuario.objects.count()
+    # Contamos cuántos usuarios únicos han escuchado música hoy/recientemente
+    sql_activos = "SELECT COUNT(DISTINCT Usuario_idPersona) AS activos FROM Actividad.Reproduccion"
+    usuarios_activos_hoy = _fetch(sql_activos, [])[0]['activos'] if _fetch(sql_activos, []) else 0
 
-    canciones_db = _fetch(
-        """SELECT TOP(3)
-               c.nombreCancion AS titulo,
-               p.nombrePersona + \' \' + p.apellidoPersona AS artista,
-               COUNT(r.idReproduccion) AS streams
-           FROM Musica.Cancion c
-           INNER JOIN Musica.ArtistaCancion ac ON ac.Cancion_ISRC_Cancion = c.ISRC_Cancion
-           INNER JOIN Identidad.Persona p ON p.idPersona = ac.Artista_idPersona
-           LEFT JOIN Actividad.Reproduccion r ON r.Cancion_ISRC_Cancion = c.ISRC_Cancion
-           GROUP BY c.nombreCancion, p.nombrePersona, p.apellidoPersona
-           ORDER BY streams DESC"""
-    )
+    # Paso 2 y 3: Listas agrupadas usando ORM y sin fallbacks
+    artistas_top = Artista.objects.select_related('persona').all()[:5]
+    
+    canciones_top = Cancion.objects.annotate(
+        plays=Count('reproduccion')
+    ).order_by('-plays')[:5]
+
+    albumes_top = Album.objects.annotate(
+        tracks=Count('canciones')
+    ).order_by('-tracks')[:4]
+
+    generos_top = Genero.objects.annotate(
+        album_count=Count('album')
+    ).order_by('-album_count')[:4]
+
+    eventos_top = Concierto.objects.order_by('-aforoConcierto')[:3]
 
     context = {
         "es_admin": True,
-        "metricas_globales": {
-            "usuarios_totales":     f"{usuarios_total_val:,}",
-            "usuarios_activos_hoy": "342,100",
-            "nuevos_registros_mes": "+12,400",
-        },
-        "generos_top": [
-            {"nombre": "Indie Rock",         "porcentaje": 85},
-            {"nombre": "Pop Latino",         "porcentaje": 70},
-            {"nombre": "Synthwave Andino",   "porcentaje": 65},
-            {"nombre": "Urbano",             "porcentaje": 40},
-        ],
-        "eventos_top": [
-            {"nombre": "Quito Fest 2026",  "ventas": "15,000 tickets", "estado": "Agotado"},
-            {"nombre": "VibeSync Live UI", "ventas": "8,500 tickets",  "estado": "En venta"},
-            {"nombre": "FestivalFFF",      "ventas": "5,200 tickets",  "estado": "En venta"},
-        ],
-        "artistas_top": artistas_db or [
-            {"nombre": "La Máquina Camaleón", "reproducciones": "2.5M"},
-            {"nombre": "Guardarraya",         "reproducciones": "1.8M"},
-            {"nombre": "DJ Santi",            "reproducciones": "1.2M"},
-        ],
-        "albumes_top": [
-            {"titulo": "Noches de Quito", "artista": "Guardarraya", "reproducciones": "1.5M"},
-            {"titulo": "Amarilla",        "artista": "La Máq. Camaleón", "reproducciones": "1.1M"},
-        ],
-        "canciones_top": canciones_db or [
-            {"numero": 1, "titulo": "1537",           "artista": "Guardarraya",          "streams": "850K"},
-            {"numero": 2, "titulo": "Amanecer Neón",  "artista": "DJ Santi",             "streams": "540K"},
-            {"numero": 3, "titulo": "El Gran Retorno","artista": "La Máquina Camaleón",  "streams": "420K"},
-        ],
+        "usuarios_totales": usuarios_totales,
+        "usuarios_activos_hoy": usuarios_activos_hoy,
+        "nuevos_registros_mes": usuarios_totales, # Igual al total por ahora
+        "artistas_top": artistas_top,
+        "canciones_top": canciones_top,
+        "generos_top": generos_top,
+        "eventos_top": eventos_top,
+        "albumes_top": albumes_top,
     }
     return render(request, "core/admin_dashboard.html", context)
 
 def administrar_usuarios_view(request):
-    # Intentar datos reales
-    users_db = _fetch(
-        """SELECT TOP(20)
-               p.idPersona AS id,
-               p.nombrePersona + \' \' + p.apellidoPersona AS username,
-               p.correoPersona AS email,
-               p.tipoPersona AS rol,
-               \'Activo\' AS estado,
-               \'success\' AS color
-           FROM Identidad.Persona p
-           ORDER BY p.idPersona"""
-    )
-    usuarios_fallback = [
-        {"id": 1, "username": "mateo_dev",           "email": "mateo@vibesync.com",       "rol": "Administrador", "estado": "Activo",    "color": "success"},
-        {"id": 2, "username": "guardarraya_oficial",  "email": "banda@guardarraya.ec",     "rol": "Artista",       "estado": "Activo",    "color": "success"},
-        {"id": 3, "username": "juan_oyente99",        "email": "juan99@gmail.com",         "rol": "Oyente",        "estado": "Bloqueado", "color": "danger"},
-        {"id": 4, "username": "indie_fan",            "email": "indie@hotmail.com",        "rol": "Oyente",        "estado": "Activo",    "color": "success"},
-        {"id": 5, "username": "dj_santi_ec",          "email": "santi@music.com",          "rol": "Artista",       "estado": "Activo",    "color": "success"},
-        {"id": 6, "username": "paula_v",              "email": "pvargas@email.com",        "rol": "Oyente",        "estado": "Inactivo",  "color": "warning"},
-    ]
+    if request.session.get('rol') != 'ENCARGADO':
+        return redirect('login')
+
+    # Consulta real con cruce de tablas
+    sql = """
+        SELECT 
+            u.idPersona as id,
+            u.usernameUsuario as username,
+            p.correoPersona as correo,
+            p.nombrePersona + ' ' + ISNULL(p.apellidoPersona, '') as nombre_completo,
+            ISNULL(u.estadoSuscripcion, 'Inactivo') as estado,
+            pa.nombrePais as pais,
+            ISNULL(s.tipoSuscripcion, 'Free') as plan_type
+        FROM Identidad.Usuario u
+        INNER JOIN Identidad.Persona p ON u.idPersona = p.idPersona
+        LEFT JOIN Identidad.Pais pa ON u.paisResidenciaUsuario = pa.idPais
+        LEFT JOIN Negocio.Suscripcion s ON u.Suscripcion_idSuscripcion = s.idSuscripcion
+    """
+    users_db = _fetch(sql, [])
+
+    # Paso Único: Fallback eliminado. Si la BD falla o está vacía, manda una lista vacía [].
     context = {
         "es_admin": True,
-        "usuarios": users_db or usuarios_fallback,
+        "usuarios": users_db
     }
-    return render(request, "core/administrar_usuarios.html", context)
+    return render(request, "core/admin_usuarios.html", context)
 
 def admin_eventos_view(request):
     eventos_db = _fetch(
@@ -425,6 +756,52 @@ def suscripcion_view(request):
 
 def ajustes_view(request):
     return render(request, "core/ajustes.html")
+
+
+# ─────────────────────────────────────────────
+# CRUD ENCARGADO: CREAR CONCIERTO
+# ─────────────────────────────────────────────
+def crear_concierto_view(request):
+    if request.session.get('rol') != 'ENCARGADO':
+        messages.error(request, 'Acceso denegado. Privilegios de Encargado requeridos.')
+        return redirect('login')
+
+    if request.method == 'POST':
+        # Capturamos y limitamos los caracteres según la BD física
+        nombre = request.POST.get('nombre_concierto')[:25]
+        desc = request.POST.get('descripcion_concierto')[:500]
+        aforo = request.POST.get('aforo')
+        fecha = request.POST.get('fecha_concierto') # Formato: YYYY-MM-DDTHH:MM
+        ciudad = request.POST.get('ciudad')[:25]
+        pais_val = request.POST.get('pais')
+        discografica_val = request.POST.get('discografica')
+
+        try:
+            with transaction.atomic():
+                nuevo_concierto = Concierto(
+                    nombreConcierto=nombre,
+                    descripcionConcierto=desc,
+                    aforoConcierto=aforo,
+                    fechaConcierto=fecha,
+                    ciudadConcierto=ciudad,
+                    discografica_ruc=discografica_val,
+                    pais_id=pais_val
+                )
+                nuevo_concierto.save()
+
+            messages.success(request, f'Concierto "{nombre}" programado exitosamente.')
+            # Redirigir al panel de administración de eventos
+            return redirect('admin_eventos') 
+        except Exception as e:
+            messages.error(request, f"Error al guardar en la BD: {e}")
+            print(f"Error Concierto: {e}")
+
+    # Petición GET: Enviamos los catálogos para los menús desplegables
+    context = {
+        'paises': Pais.objects.all(),
+        'discograficas': Empresa.objects.all(),
+    }
+    return render(request, "core/crear_concierto.html", context)
 
 # ─────────────────────────────────────────────
 # MANEJO DE ERRORES

@@ -25,7 +25,7 @@
     <div style="margin-left:16px;font-size:.88rem;color:var(--txt-3)" id="step-label">Detalles del álbum</div>
   </div>
 
-  <form action="#" method="POST" enctype="multipart/form-data" id="album-form">
+  <form action="{% url 'crear_album' %}" method="POST" enctype="multipart/form-data" id="album-form">
     {% csrf_token %}
 
     <!-- ── STEP 1: Detalles ── -->
@@ -37,7 +37,7 @@
         <div class="row g-4">
           <!-- Cover upload -->
           <div class="col-md-4">
-            <label class="premium-label">Portada del Álbum</label>
+            <label class="premium-label">Portada del Álbum * (Binario)</label>
             <div class="upload-cover-zone" id="cover-zone"
                  onclick="document.getElementById('album_cover').click()">
               <div id="cover-placeholder">
@@ -50,7 +50,7 @@
                 </span>
               </div>
               <input type="file" id="album_cover" name="album_cover" class="d-none"
-                     accept="image/*" onchange="previewCover(this,'cover-zone','cover-placeholder')">
+                     accept="image/*" required onchange="previewCover(this,'cover-zone','cover-placeholder')">
             </div>
           </div>
 
@@ -58,40 +58,39 @@
           <div class="col-md-8">
             <div class="mb-3">
               <label class="premium-label">Título del Álbum *</label>
+              <!-- Limitado a 50 chars según tu BD -->
               <input type="text" class="premium-input form-control" name="titulo_album"
-                     placeholder="Ej. Noches de Quito" required>
+                     placeholder="Ej. Noches de Quito" maxlength="50" required>
             </div>
             <div class="row g-3 mb-3">
               <div class="col-6">
-                <label class="premium-label">Año de lanzamiento *</label>
+                <label class="premium-label">Año de lanzamiento</label>
                 <input type="number" class="premium-input form-control" name="anio_album"
-                       value="2026" min="1950" max="2030" required>
+                       value="2026" min="1950" max="2030">
               </div>
               <div class="col-6">
+                <!-- CONECTADO A SQL SERVER -->
                 <label class="premium-label">Género principal *</label>
-                <select class="premium-input form-select" name="genero_album">
-                  <option value="synthwave">Synthwave Andino</option>
-                  <option value="indie">Indie Rock</option>
-                  <option value="pop">Pop Latino</option>
-                  <option value="urbano">Urbano</option>
-                  <option value="house">House / EDM</option>
-                  <option value="folk">Folk Andino</option>
+                <select class="premium-input form-select" name="genero_album" required>
+                  {% for g in generos %}
+                    <option value="{{ g.idGenero }}">{{ g.nombreGenero }}</option>
+                  {% endfor %}
                 </select>
               </div>
             </div>
             <div class="mb-3">
               <label class="premium-label">Descripción</label>
-              <textarea class="premium-input form-control" name="descripcion_album" rows="3"
+              <textarea class="premium-input form-control" name="descripcion_album" rows="3" maxlength="500"
                         placeholder="Describe el concepto de tu álbum..."></textarea>
             </div>
             <div class="row g-3">
               <div class="col-6">
-                <label class="premium-label">Discográfica</label>
-                <select class="premium-input form-select" name="discografica">
-                  <option>Quito Play Music S.A.</option>
-                  <option>Guayas Records S.A.</option>
-                  <option>Andean Sounds Cia. Ltda.</option>
-                  <option>Independiente</option>
+                <!-- CONECTADO A SQL SERVER -->
+                <label class="premium-label">Discográfica *</label>
+                <select class="premium-input form-select" name="discografica" required>
+                  {% for emp in discograficas %}
+                    <option value="{{ emp.RUCEmpresa }}">{{ emp.RazonSocialEmpresa }}</option>
+                  {% endfor %}
                 </select>
               </div>
               <div class="col-6">
@@ -126,9 +125,9 @@
             <div style="width:32px;text-align:center;color:var(--txt-3);font-family:var(--font-mono);
                         font-size:.88rem;padding-top:28px;flex-shrink:0">#1</div>
             <div style="flex:1">
-              <label class="premium-label">Título de la canción</label>
+              <label class="premium-label">Título de la canción *</label>
               <input type="text" class="premium-input form-control" name="track_titles[]"
-                     placeholder="Nombre de la pista" required>
+                     placeholder="Nombre de la pista" maxlength="50" required>
             </div>
             <div style="flex:1">
               <label class="premium-label">ISRC (opcional)</label>
@@ -136,7 +135,7 @@
                      placeholder="Ej. EC-QPM-26-00001">
             </div>
             <div style="flex:1.5">
-              <label class="premium-label">Archivo de audio (.mp3 / .wav)</label>
+              <label class="premium-label">Archivo de audio * (Binario)</label>
               <input type="file" class="premium-input form-control" name="track_files[]"
                      accept="audio/*" required>
             </div>
@@ -173,26 +172,8 @@
           <div style="font-size:3rem;margin-bottom:16px;animation:float 3s ease-in-out infinite">💿</div>
           <h4 class="fw-bold mb-2">¿Todo listo para publicar?</h4>
           <p style="color:var(--txt-2);font-size:.92rem;max-width:400px;margin:0 auto;line-height:1.6">
-            Revisa que la información sea correcta. Una vez publicado, el álbum estará disponible en VibeSync en minutos.
+            Revisa que la información sea correcta. El álbum y todas sus pistas se procesarán y guardarán de forma segura.
           </p>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px">
-          <div style="background:var(--bg-raised);border-radius:12px;padding:16px">
-            <div style="font-size:.75rem;color:var(--txt-3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:4px">Estado de aprobación</div>
-            <div style="color:var(--green);font-weight:700">✅ Listo para publicar</div>
-          </div>
-          <div style="background:var(--bg-raised);border-radius:12px;padding:16px">
-            <div style="font-size:.75rem;color:var(--txt-3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:4px">Distribución</div>
-            <div style="font-weight:700">🌎 Todos los países</div>
-          </div>
-          <div style="background:var(--bg-raised);border-radius:12px;padding:16px">
-            <div style="font-size:.75rem;color:var(--txt-3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:4px">Monetización</div>
-            <div style="color:var(--cyan);font-weight:700">💰 Activada</div>
-          </div>
-          <div style="background:var(--bg-raised);border-radius:12px;padding:16px">
-            <div style="font-size:.75rem;color:var(--txt-3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:4px">Derechos</div>
-            <div style="font-weight:700">🔒 Protegidos</div>
-          </div>
         </div>
       </div>
       <div class="d-flex justify-content-between">
@@ -202,8 +183,10 @@
                 onmouseover="this.style.borderColor='var(--b3)'" onmouseout="this.style.borderColor='var(--b2)'">
           ← Anterior
         </button>
-        <button type="submit" class="btn-upload-master" style="font-size:1rem;padding:15px 40px"
-                onclick="event.preventDefault();vibeToast('¡Álbum publicado exitosamente! 💿','success')">
+        
+        <!-- CORRECCIÓN DEL BOTÓN (Para que el backend reciba los datos) -->
+        <button type="button" id="btn-submit-album" class="btn-upload-master" style="font-size:1rem;padding:15px 40px"
+                onclick="submitAlbumForm(this)">
           🚀 Publicar Álbum Oficialmente
         </button>
       </div>
@@ -232,15 +215,12 @@ function nextStep(n) {
   document.getElementById(`step-${currentStep}`).style.display = 'none';
   document.getElementById(`step-${n}`).style.display = 'block';
   document.getElementById(`step-${n}`).style.animation = 'fade-up .4s both';
-
-  // Update dots
   document.querySelectorAll('.step-dot').forEach((dot, i) => {
     const num = i + 1;
     dot.classList.remove('active','done');
     if (num < n) dot.classList.add('done');
     else if (num === n) dot.classList.add('active');
   });
-  // Update lines
   document.querySelectorAll('.step-line').forEach((line, i) => {
     line.classList.toggle('done', i < n - 1);
   });
@@ -249,7 +229,6 @@ function nextStep(n) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// Add track row
 let trackCount = 1;
 document.getElementById('add-track-btn').addEventListener('click', () => {
   trackCount++;
@@ -258,9 +237,9 @@ document.getElementById('add-track-btn').addEventListener('click', () => {
   row.style.animation = 'fade-up .3s both';
   row.innerHTML = `
     <div style="width:32px;text-align:center;color:var(--txt-3);font-family:var(--font-mono);font-size:.88rem;padding-top:28px;flex-shrink:0">#${trackCount}</div>
-    <div style="flex:1"><label class="premium-label">Título de la canción</label><input type="text" class="premium-input form-control" name="track_titles[]" placeholder="Nombre de la pista" required></div>
+    <div style="flex:1"><label class="premium-label">Título de la canción *</label><input type="text" class="premium-input form-control" name="track_titles[]" placeholder="Nombre de la pista" maxlength="50" required></div>
     <div style="flex:1"><label class="premium-label">ISRC (opcional)</label><input type="text" class="premium-input form-control" name="track_isrc[]" placeholder="Ej. EC-QPM-26-0000${trackCount}"></div>
-    <div style="flex:1.5"><label class="premium-label">Archivo de audio (.mp3 / .wav)</label><input type="file" class="premium-input form-control" name="track_files[]" accept="audio/*" required></div>
+    <div style="flex:1.5"><label class="premium-label">Archivo de audio * (Binario)</label><input type="file" class="premium-input form-control" name="track_files[]" accept="audio/*" required></div>
     <button type="button" onclick="this.closest('.track-upload-row').remove();renumberTracks()"
             style="width:36px;height:36px;border-radius:8px;border:1px solid rgba(251,113,133,.3);
                    background:rgba(251,113,133,.08);color:var(--rose);cursor:pointer;flex-shrink:0;
@@ -286,9 +265,18 @@ function previewCover(input, zoneId, placeholderId) {
     zone.style.backgroundSize = 'cover';
     zone.style.backgroundPosition = 'center';
     document.getElementById(placeholderId).style.opacity = '0';
-    vibeToast('Portada cargada ✅', 'success', 2000);
   };
   reader.readAsDataURL(input.files[0]);
+}
+
+function submitAlbumForm(btn) {
+    // Verificación visual de carga
+    btn.textContent = '⌛ Guardando binarios en BD...';
+    btn.style.opacity = '0.7';
+    btn.style.pointerEvents = 'none';
+    
+    // Enviar el formulario a Django
+    document.getElementById('album-form').submit();
 }
 </script>
 {% endblock %}

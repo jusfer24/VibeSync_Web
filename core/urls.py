@@ -8,6 +8,7 @@ urlpatterns = [
 
     # ── AUTENTICACIÓN ──────────────────────────
     path("",            views.login_view, name="login"),
+    path('registro/', views.registro_general_view, name='registro'),
     path("logout/",     views.login_view, name="logout"),   # simple redirect al login
 
     # ── OYENTE ─────────────────────────────────
@@ -44,6 +45,11 @@ urlpatterns = [
     path("500/", views.error_500_view,  name="error_500"),
     path("403/", views.error_403_view,  name="error_403"),
     path("400/", views.error_400_view,  name="error_400"),
+
+    # ... tus otras urls ...
+    path('registro/oyente/', views.registro_oyente_view, name='registro_oyente'),
+    path('crear-concierto/', views.crear_concierto_view, name='crear_concierto'),
+
 ]
 
 # ── HANDLERS GLOBALES (Django los usa automáticamente) ──
