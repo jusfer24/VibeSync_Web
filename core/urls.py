@@ -47,8 +47,11 @@ urlpatterns = [
     path("400/", views.error_400_view,  name="error_400"),
 
     # ... tus otras urls ...
-    path('registro/oyente/', views.registro_oyente_view, name='registro_oyente'),
     path('crear-concierto/', views.crear_concierto_view, name='crear_concierto'),
+   # ── DETALLE ────────────────────────────────
+    path("artista/<int:artista_id>/", views.artista_view, name="artista"),
+    path("album/<int:album_id>/<int:ruc_empresa>/", views.album_view, name="album"),
+    path("playlist/<int:playlist_id>/", views.playlist_view, name="playlist"),
 
 ]
 
